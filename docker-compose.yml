@@ -1,0 +1,164 @@
+name: openperx
+
+services:
+  # ── OpenPerx managed services ──
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: perx
+      POSTGRES_DB: openperx
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [firecrawl]
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d openperx"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    volumes:
+      - qdrant-data:/qdrant/storage
+    networks: [firecrawl]
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+
+  # ── Backend ──
+  # Run the server locally with `pnpm dev` in ./server for hot reload.
+  # To run it in Docker instead, use: docker compose --profile server up -d
+  server:
+    profiles: [server]
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    ports:
+      - "8787:8787"
+    environment:
+      DATABASE_URL: postgres://postgres:perx@postgres:5432/openperx
+      OLLAMA_URL: http://host.docker.internal:11434
+      OLLAMA_EMBED_MODEL: nomic-embed-text
+      QDRANT_URL: http://qdrant:6333
+      FIRECRAWL_BASE_URL: http://firecrawl-api:3002
+      PORT: 8787
+      CORS_ORIGIN: "*"
+      PUBLIC_DIR: /app/public
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - firecrawl
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+      firecrawl-api:
+        condition: service_started
+
+  # ── Whisper ASR ──
+  whisper:
+    image: fedirz/faster-whisper-server:latest-cpu
+    ports:
+      - "8000:8000"
+    volumes:
+      - whisper-cache:/home/ubuntu/.cache/huggingface
+    environment:
+      - WHISPER__MODEL=Systran/faster-distil-whisper-small.en
+      - WHISPER__DEVICE=cpu
+    networks: [firecrawl]
+
+  # ── Firecrawl stack ──
+  firecrawl-redis:
+    image: redis:alpine
+    networks: [firecrawl]
+    command: redis-server --bind 0.0.0.0
+
+  firecrawl-rabbitmq:
+    image: rabbitmq:3-management
+    networks: [firecrawl]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 5s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  firecrawl-nuq-pg:
+    image: ghcr.io/firecrawl/nuq-postgres:latest
+    environment:
+      POSTGRES_USER: firecrawl
+      POSTGRES_PASSWORD: firecrawl
+      POSTGRES_DB: postgres
+    networks: [firecrawl]
+    ports:
+      - "5434:5432"
+    volumes:
+      - firecrawl-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U firecrawl -d postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  firecrawl-playwright:
+    image: ghcr.io/firecrawl/playwright-service:latest
+    networks: [firecrawl]
+    environment:
+      PORT: 3000
+      MAX_CONCURRENT_PAGES: 10
+    tmpfs:
+      - /tmp/.cache:noexec,nosuid,size=1g
+
+  firecrawl-api:
+    image: ghcr.io/firecrawl/firecrawl:latest
+    networks: [firecrawl]
+    ports:
+      - "3002:3002"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: 3002
+      ENV: local
+      REDIS_URL: redis://firecrawl-redis:6379
+      REDIS_RATE_LIMIT_URL: redis://firecrawl-redis:6379
+      PLAYWRIGHT_MICROSERVICE_URL: http://firecrawl-playwright:3000/scrape
+      POSTGRES_USER: firecrawl
+      POSTGRES_PASSWORD: firecrawl
+      POSTGRES_DB: postgres
+      POSTGRES_HOST: firecrawl-nuq-pg
+      POSTGRES_PORT: 5432
+      USE_DB_AUTHENTICATION: "false"
+      BULL_AUTH_KEY: devkey
+      NUQ_RABBITMQ_URL: amqp://firecrawl-rabbitmq:5672
+      NUQ_BACKEND: pg
+      NUM_WORKERS_PER_QUEUE: 4
+      CRAWL_CONCURRENT_REQUESTS: 5
+      MAX_CONCURRENT_JOBS: 3
+      BROWSER_POOL_SIZE: 3
+      OPENAI_API_KEY: sk-dummy
+      LOGGING_LEVEL: info
+    depends_on:
+      firecrawl-redis:
+        condition: service_started
+      firecrawl-rabbitmq:
+        condition: service_healthy
+      firecrawl-playwright:
+        condition: service_started
+      firecrawl-nuq-pg:
+        condition: service_healthy
+    command: node dist/src/harness.js --start-docker
+    mem_limit: 4G
+    memswap_limit: 4G
+
+volumes:
+  pgdata:
+  qdrant-data:
+  firecrawl-pgdata:
+  whisper-cache:
+
+networks:
+  firecrawl:
+    driver: bridge
