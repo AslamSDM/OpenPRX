@@ -30,18 +30,24 @@ await initDb();
 
 const publicDir =
   config.publicDir || new URL("../../dist", import.meta.url).pathname;
+let servingStatic = false;
 try {
   await app.register(staticServe, {
     root: publicDir,
     prefix: "/",
     wildcard: false,
   });
-  app.setNotFoundHandler((_req, reply) => {
-    return reply.sendFile("index.html");
-  });
+  servingStatic = true;
 } catch {
   app.log.info("No frontend dist found — not serving static files");
 }
+
+app.setNotFoundHandler((_req, reply) => {
+  if (servingStatic) {
+    return reply.sendFile("index.html");
+  }
+  return reply.status(404).send({ error: "not found" });
+});
 
 try {
   await app.listen({ port: config.port, host: "0.0.0.0" });

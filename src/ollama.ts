@@ -33,10 +33,11 @@ export function pullModel(
 
 export function complete(
   model: string,
-  messages: ChatMessage[]
+  messages: ChatMessage[],
+  signal?: AbortSignal
 ): Promise<string> {
   const settings = loadSettings();
-  return apiComplete(model || settings.defaultModel, messages, { ollamaUrl: settings.ollamaUrl });
+  return apiComplete(model || settings.defaultModel, messages, signal, { ollamaUrl: settings.ollamaUrl });
 }
 
 export function chat(

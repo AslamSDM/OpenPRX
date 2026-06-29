@@ -47,12 +47,25 @@ export function ollamaRoutes(app: FastifyInstance, _: unknown, done: () => void)
       });
       const reader = res.body!.getReader();
       const decoder = new TextDecoder();
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        reply.raw.write(decoder.decode(value, { stream: true }));
+      function cleanup() {
+        reader.cancel().catch(() => {});
       }
-      reply.raw.end();
+      req.raw.on("close", cleanup);
+      req.raw.on("aborted", cleanup);
+      try {
+        for (;;) {
+          if (req.raw.destroyed || req.raw.closed) break;
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (req.raw.destroyed || req.raw.closed) break;
+          reply.raw.write(decoder.decode(value, { stream: true }));
+        }
+        reply.raw.end();
+      } finally {
+        req.raw.off("close", cleanup);
+        req.raw.off("aborted", cleanup);
+        reader.cancel().catch(() => {});
+      }
     } catch (err: any) {
       reply.status(err.statusCode ?? 500).send(err.message);
     }
@@ -96,12 +109,25 @@ export function ollamaRoutes(app: FastifyInstance, _: unknown, done: () => void)
       });
       const reader = res.body!.getReader();
       const decoder = new TextDecoder();
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        reply.raw.write(decoder.decode(value, { stream: true }));
+      function cleanup() {
+        reader.cancel().catch(() => {});
       }
-      reply.raw.end();
+      req.raw.on("close", cleanup);
+      req.raw.on("aborted", cleanup);
+      try {
+        for (;;) {
+          if (req.raw.destroyed || req.raw.closed) break;
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (req.raw.destroyed || req.raw.closed) break;
+          reply.raw.write(decoder.decode(value, { stream: true }));
+        }
+        reply.raw.end();
+      } finally {
+        req.raw.off("close", cleanup);
+        req.raw.off("aborted", cleanup);
+        reader.cancel().catch(() => {});
+      }
     } catch (err: any) {
       reply.status(err.statusCode ?? 500).send(err.message);
     }

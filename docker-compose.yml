@@ -20,7 +20,7 @@ services:
       retries: 10
 
   qdrant:
-    image: qdrant/qdrant:latest
+    image: qdrant/qdrant:v1.9.0
     volumes:
       - qdrant-data:/qdrant/storage
     networks: [firecrawl]
@@ -57,6 +57,8 @@ services:
       qdrant:
         condition: service_started
       firecrawl-api:
+        condition: service_started
+      whisper:
         condition: service_started
 
   # ── Whisper ASR ──

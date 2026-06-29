@@ -142,7 +142,7 @@ export function ModelsPanel({ selected, onSelect, onClose, ollamaUrl }: Props) {
             <div className="pull-status">
               <div className="pull-model">{pulling}</div>
               <div className="pull-progress">{pullProgress}</div>
-              <div className="bar"><div className="fill" style={{ width: pullProgress.match(/^(\d+)/)?.[0] + "%" || "0%" }} /></div>
+              <div className="bar"><div className="fill" style={{ width: `${Number(pullProgress.match(/^(\d+)/)?.[0] ?? 0)}%` }} /></div>
             </div>
           )}
           <div className="custom-pull">

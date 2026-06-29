@@ -286,6 +286,7 @@ function App() {
         question: text,
         history: buildHistory(convo.messages),
         conversationId: convo.id,
+        library: libMode,
         attachments,
         useWebSearch,
         signal: ctrl.signal,

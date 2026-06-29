@@ -12,14 +12,17 @@ export async function embed(text: string): Promise<number[]> {
 }
 
 export async function embedMany(texts: string[]): Promise<number[][]> {
-  const res = await fetch(`${config.ollamaUrl}/api/embeddings`, {
+  const res = await fetch(`${config.ollamaUrl}/api/embed`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model: config.ollamaEmbedModel, prompt: texts }),
+    body: JSON.stringify({ model: config.ollamaEmbedModel, input: texts }),
   });
   if (!res.ok) throw new Error(`embed failed ${res.status}: ${await res.text()}`);
   const data = await res.json();
-  return data.embeddings ?? [data.embedding];
+  if (!Array.isArray(data.embeddings)) {
+    throw new Error("embed response did not contain embeddings array");
+  }
+  return data.embeddings;
 }
 
 export interface PullProgress {

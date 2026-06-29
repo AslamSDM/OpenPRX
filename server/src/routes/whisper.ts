@@ -1,8 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { config } from "../config.js";
 
-const WHISPER_URL = process.env.WHISPER_URL ?? "http://localhost:8000";
-
 export function whisperRoutes(app: FastifyInstance, _: unknown, done: () => void) {
   app.post("/transcribe", async (req, reply) => {
     try {
@@ -20,7 +18,7 @@ export function whisperRoutes(app: FastifyInstance, _: unknown, done: () => void
       form.append("file", new Blob([buffer], { type: mimetype }), filename);
       form.append("model", config.whisperModel);
 
-      const res = await fetch(`${WHISPER_URL}/v1/audio/transcriptions`, {
+      const res = await fetch(`${config.whisperUrl}/v1/audio/transcriptions`, {
         method: "POST",
         body: form,
       });

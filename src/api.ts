@@ -1,4 +1,5 @@
-const BASE = (self as any).__API_BASE__ ?? "";
+declare const __API_BASE__: string;
+const BASE = typeof __API_BASE__ !== "undefined" ? __API_BASE__ : "";
 
 export interface ApiSource {
   title: string;
@@ -139,15 +140,19 @@ export async function chat(
 export async function complete(
   model: string,
   messages: ChatMessage[],
+  signal?: AbortSignal,
   opts?: { ollamaUrl?: string }
 ): Promise<string> {
   const url = opts?.ollamaUrl ?? settings().ollamaUrl ?? "";
   const body: Record<string, unknown> = { model, messages, stream: false };
   if (url) body.ollamaUrl = url;
-  const res = await api("/api/chat", {
+  const res = await fetch(`${BASE}/api/chat`, {
     method: "POST",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    signal,
   });
+  if (!res.ok) throw new Error(`complete ${res.status}`);
   const data = await res.json();
   return data.message?.content ?? "";
 }
@@ -155,11 +160,13 @@ export async function complete(
 // --- Search ---
 export async function search(
   query: string,
-  max = 5
+  max = 5,
+  signal?: AbortSignal
 ): Promise<ApiSource[]> {
   const res = await api("/api/search", {
     method: "POST",
     body: JSON.stringify({ query, max }),
+    signal,
   });
   return res.json();
 }
@@ -167,11 +174,13 @@ export async function search(
 // --- Scrape ---
 export async function scrape(
   url: string,
-  maxChars = 4000
+  maxChars = 4000,
+  signal?: AbortSignal
 ): Promise<string> {
   const res = await api("/api/scrape", {
     method: "POST",
     body: JSON.stringify({ url, maxChars }),
+    signal,
   });
   return res.text();
 }
@@ -295,10 +304,8 @@ export interface RetrieveResult {
   score: number;
 }
 
-const BASE2 = (self as any).__API_BASE__ ?? "";
-
 async function apiMultipart(path: string, form: FormData): Promise<Response> {
-  const res = await fetch(`${BASE2}${path}`, {
+  const res = await fetch(`${BASE}${path}`, {
     method: "POST",
     body: form,
   });
@@ -346,7 +353,7 @@ export async function transcribeAudio(blob: Blob): Promise<{ text: string }> {
 
 export async function retrieveRelevant(
   query: string,
-  opts?: { conversationId?: string; library?: string; topK?: number }
+  opts?: { conversationId?: string; library?: string; topK?: number; signal?: AbortSignal }
 ): Promise<RetrieveResult[]> {
   const res = await api("/api/retrieve", {
     method: "POST",
@@ -356,6 +363,7 @@ export async function retrieveRelevant(
       library: opts?.library,
       topK: opts?.topK ?? 5,
     }),
+    signal: opts?.signal,
   });
   return res.json();
 }

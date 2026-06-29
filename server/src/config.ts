@@ -10,6 +10,7 @@ export const config = {
   qdrantUrl: process.env.QDRANT_URL ?? "http://localhost:6333",
   firecrawlBaseUrl: process.env.FIRECRAWL_BASE_URL ?? "http://localhost:3002",
   firecrawlApiKey: process.env.FIRECRAWL_API_KEY ?? "",
+  whisperUrl: process.env.WHISPER_URL ?? "http://localhost:8000",
   corsOrigin: process.env.CORS_ORIGIN ?? "*",
   publicDir: process.env.PUBLIC_DIR ?? "",
 };

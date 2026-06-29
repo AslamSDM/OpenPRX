@@ -76,6 +76,8 @@ export function MessageView({ msg }: { msg: Msg }) {
               {msg.content}
             </ReactMarkdown>
           </div>
+        ) : Array.isArray(msg.content) ? (
+          <div className="markdown">{extractTextParts(msg.content)}</div>
         ) : typeof msg.content === "string" && msg.role === "assistant" && !msg.steps?.length ? (
           <span className="cursor">▋</span>
         ) : null}
@@ -172,4 +174,20 @@ function extractImages(msg: Msg): LocalImage[] {
     }
   }
   return list;
+}
+
+function extractTextParts(parts: ContentPart[]): React.ReactNode {
+  const text = parts
+    .filter((p): p is { type: "text"; text: string } => p.type === "text" && typeof (p as any).text === "string")
+    .map((p) => p.text)
+    .join("\n");
+  if (!text) return null;
+  return (
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm, remarkMath]}
+      rehypePlugins={[rehypeRaw, rehypeHighlight, rehypeKatex]}
+    >
+      {text}
+    </ReactMarkdown>
+  );
 }

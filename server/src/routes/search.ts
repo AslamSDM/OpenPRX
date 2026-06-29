@@ -45,8 +45,15 @@ function isAllowedUrl(rawUrl: string): boolean {
   // Block bare hostnames that might resolve to private IPs via DNS —
   // we can't resolve DNS here without a lib, so we block known private suffixes
   // and rely on network-level firewalling for the rest.
+  // NOTE: This filter is best-effort; a DNS-rebinding-capable attacker who
+  // controls the upstream DNS could still route an allowed hostname to a
+  // private IP. Run this service in a network-restricted environment for
+  // untrusted deployments.
   const privateSuffixes = [".local", ".internal", ".intranet", ".private"];
   if (privateSuffixes.some((s) => hostname.endsWith(s))) return false;
+
+  // Block URLs that include an explicit port (common internal services, APIs)
+  if (url.port && url.port !== "80" && url.port !== "443") return false;
 
   // Must be https (preferred) or http
   if (url.protocol !== "https:" && url.protocol !== "http:") return false;

@@ -1,3 +1,4 @@
+packages:
+  - server
 allowBuilds:
-  esbuild: set this to true or false
-strictDepBuilds: false
+  esbuild: true

@@ -7,6 +7,7 @@ interface RunArgs {
   question: string;
   history: ChatMessage[];
   conversationId?: string;
+  library?: "conversation" | "global";
   attachments: Attachment[];
   useWebSearch?: boolean;
   onToken: (t: string) => void;
@@ -34,9 +35,16 @@ function sourcesBlock(pages: { src: Source; text: string }[]): string {
     .join("\n\n");
 }
 
-async function readPages(sources: Source[]): Promise<{ src: Source; text: string }[]> {
+async function readPages(
+  sources: Source[],
+  signal?: AbortSignal
+): Promise<{ src: Source; text: string }[]> {
+  if (signal?.aborted) return [];
   const settled = await Promise.allSettled(
-    sources.map(async (src) => ({ src, text: await fetchPage(src.url, 4000) }))
+    sources.map(async (src) => {
+      if (signal?.aborted) return { src, text: "" };
+      return { src, text: await fetchPage(src.url, 4000, signal) };
+    })
   );
   return settled
     .filter((r): r is PromiseFulfilledResult<{ src: Source; text: string }> => r.status === "fulfilled")
@@ -44,42 +52,30 @@ async function readPages(sources: Source[]): Promise<{ src: Source; text: string
     .filter((p) => p.text.trim().length > 0);
 }
 
-function pdfContext(attachments: Attachment[]): string {
-  if (!attachments.length) return "";
-  const withText = attachments.filter((a) => a.text);
-  if (!withText.length) return "";
-  return (
-    "\n\nThe user attached these documents. Use them as primary context:\n" +
-    withText
-      .map((a, i) => `--- Document ${i + 1}: ${a.name} ---\n${a.text}`)
-      .join("\n\n")
-  );
-}
-
 async function runChat(a: RunArgs) {
   let docChunks: DocChunk[] = [];
-  let retrievalFailed = false;
 
-  if (a.conversationId || a.attachments.length > 0) {
+  if (a.conversationId || a.attachments.length > 0 || a.library === "global") {
     try {
-      docChunks = await retrieveRelevant(a.question, a.conversationId, 5);
+      docChunks = await retrieveRelevant(a.question, {
+        conversationId: a.conversationId,
+        library: a.library,
+        topK: 5,
+        signal: a.signal,
+      });
     } catch {
-      retrievalFailed = true;
+      /* ignore retrieval failures */
     }
   }
 
-  const hasFullText = a.attachments.some((att) => att.text);
-  const fallbackContext = !docChunks.length && retrievalFailed && hasFullText
-    ? pdfContext(a.attachments)
-    : "";
-
-  const systemContent = SYS_BASE + (docChunks.length ? docContext(docChunks) : fallbackContext);
+  const systemContent = SYS_BASE + (docChunks.length ? docContext(docChunks) : "");
 
   if (a.useWebSearch) {
     const steps: Step[] = [{ label: "Searching the web", status: "running" }];
     a.onStep(steps);
+    if (a.signal?.aborted) return;
 
-    const results = await webSearch(a.question, 5);
+    const results = await webSearch(a.question, 5, a.signal);
     steps[0].status = "done";
     a.onSources(results);
     a.onStep(steps);
@@ -87,7 +83,7 @@ async function runChat(a: RunArgs) {
     steps.push({ label: `Reading ${Math.min(3, results.length)} sources`, status: "running" });
     a.onStep([...steps]);
 
-    const pages = await readPages(results.slice(0, 3));
+    const pages = await readPages(results.slice(0, 3), a.signal);
     steps[1].status = "done";
     a.onStep([...steps]);
 
@@ -119,21 +115,27 @@ async function runChat(a: RunArgs) {
 async function runSearch(a: RunArgs) {
   const steps: Step[] = [{ label: "Searching the web", status: "running" }];
   a.onStep([...steps]);
+  if (a.signal?.aborted) return;
 
-  const results = await webSearch(a.question, 5);
+  const results = await webSearch(a.question, 5, a.signal);
   steps[0].status = "done";
   steps.push({ label: `Reading ${Math.min(3, results.length)} sources`, status: "running" });
   a.onStep([...steps]);
   a.onSources(results);
 
-  const pages = await readPages(results.slice(0, 3));
+  const pages = await readPages(results.slice(0, 3), a.signal);
   steps[1].status = "done";
   a.onStep([...steps]);
 
   let docChunks: DocChunk[] = [];
-  if (a.conversationId || a.attachments.length > 0) {
+  if (a.conversationId || a.attachments.length > 0 || a.library === "global") {
     try {
-      docChunks = await retrieveRelevant(a.question, a.conversationId, 5);
+      docChunks = await retrieveRelevant(a.question, {
+        conversationId: a.conversationId,
+        library: a.library,
+        topK: 5,
+        signal: a.signal,
+      });
     } catch {
       /* ignore retrieval failures in search mode */
     }
@@ -147,7 +149,7 @@ async function runSearch(a: RunArgs) {
         " Answer the question using the document context (if any) and the numbered web sources below. " +
         "Cite claims inline like [D1] for documents or [1], [2] for web sources. " +
         "If sources lack the answer, say so." +
-        (docChunks.length ? docContext(docChunks) : pdfContext(a.attachments)) +
+        (docChunks.length ? docContext(docChunks) : "") +
         "\n\nWEB SOURCES:\n" +
         sourcesBlock(pages),
     },
@@ -160,8 +162,9 @@ async function runSearch(a: RunArgs) {
 async function runResearch(a: RunArgs) {
   const steps: Step[] = [{ label: "Planning research", status: "running" }];
   a.onStep([...steps]);
+  if (a.signal?.aborted) return;
 
-  const queries = await planQueries(a.model, a.question);
+  const queries = await planQueries(a.model, a.question, a.signal);
   steps[0].status = "done";
   steps.push({ label: `Searching ${queries.length} angles`, status: "running" });
   a.onStep([...steps]);
@@ -170,7 +173,7 @@ async function runResearch(a: RunArgs) {
   const all: Source[] = [];
   for (const q of queries) {
     if (a.signal?.aborted) return;
-    const res = await webSearch(q, 4);
+    const res = await webSearch(q, 4, a.signal);
     for (const r of res) {
       if (!seen.has(r.url)) {
         seen.add(r.url);
@@ -184,16 +187,21 @@ async function runResearch(a: RunArgs) {
   const top = all.slice(0, 6);
   steps.push({ label: `Reading ${top.length} sources`, status: "running" });
   a.onStep([...steps]);
-  const pages = await readPages(top);
+  const pages = await readPages(top, a.signal);
   steps[2].status = "done";
 
   steps.push({ label: "Synthesizing report", status: "running" });
   a.onStep([...steps]);
 
   let docChunks: DocChunk[] = [];
-  if (a.conversationId || a.attachments.length > 0) {
+  if (a.conversationId || a.attachments.length > 0 || a.library === "global") {
     try {
-      docChunks = await retrieveRelevant(a.question, a.conversationId, 5);
+      docChunks = await retrieveRelevant(a.question, {
+        conversationId: a.conversationId,
+        library: a.library,
+        topK: 5,
+        signal: a.signal,
+      });
     } catch {
       /* ignore */
     }
@@ -207,7 +215,7 @@ async function runResearch(a: RunArgs) {
         " Write a thorough, well-structured research report with markdown " +
         "headings. Cite every factual claim inline like [D1] for documents " +
         "or [1], [2] for web sources. End with a short 'Key takeaways' list." +
-        (docChunks.length ? docContext(docChunks) : pdfContext(a.attachments)) +
+        (docChunks.length ? docContext(docChunks) : "") +
         "\n\nWEB SOURCES:\n" +
         sourcesBlock(pages),
     },
@@ -219,7 +227,8 @@ async function runResearch(a: RunArgs) {
   a.onStep([...steps]);
 }
 
-async function planQueries(model: string, question: string): Promise<string[]> {
+async function planQueries(model: string, question: string, signal?: AbortSignal): Promise<string[]> {
+  if (signal?.aborted) return [question];
   try {
     const raw = await complete(model, [
       {
@@ -229,7 +238,7 @@ async function planQueries(model: string, question: string): Promise<string[]> {
           "together cover the question. No prose, no code fences.",
       },
       { role: "user", content: question },
-    ]);
+    ], signal);
     const match = raw.match(/\[[\s\S]*\]/);
     if (match) {
       const arr = JSON.parse(match[0]);
